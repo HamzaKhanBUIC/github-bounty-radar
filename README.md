@@ -6,26 +6,19 @@
 
 ---
 
-## ⚡ 2-Minute Telegram Setup Guide
+## ⚡ 1-Minute Discord Webhook Setup Guide (No VPN Needed in Pakistan)
 
-Once your Telegram app finishes downloading:
+Discord is even cleaner than Telegram because it uses a single **Webhook URL** and renders rich, color-coded Embed cards with clickable **Open Issue** and **Launch Free Codespace** links.
 
-1. **Create Your Personal Alert Bot (30 seconds):**
-   * Open Telegram and search for **`@BotFather`** (verified blue checkmark).
-   * Send `/newbot`, name it `Hamza Bounty Radar`, and give it a username like `hamza_bounty_radar_bot`.
-   * Copy the **HTTP API Token** it gives you (looks like `123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ`).
+### Step 1: Create Your Private Server & Webhook (30 Seconds)
+1. Open **Discord** (Web or App) and click the **`+` (Add a Server)** button on the left sidebar.
+2. Click **Create My Own** $\rightarrow$ **For me and my friends** $\rightarrow$ Name it **`Hamza Command Center`**.
+3. Next to the `#general` text channel, click the **⚙️ Edit Channel (Gear Icon)**.
+4. Click **Integrations** $\rightarrow$ **Webhooks** $\rightarrow$ **New Webhook**.
+5. Click **Copy Webhook URL** (it looks like `https://discord.com/api/webhooks/123456789/...`).
 
-2. **Get Your Personal Chat ID (20 seconds):**
-   * Open your new bot in Telegram and click **Start** (or send `/start`).
-   * In Telegram, message **`@userinfobot`** (or visit `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates` in your browser) and copy your numeric **`Id`** (e.g., `987654321`).
-
-3. **Add Secrets to This Private GitHub Repo (30 seconds):**
-   * Go to `https://github.com/HamzaKhanBUIC/github-bounty-radar/settings/secrets/actions`
-   * Click **New repository secret** and add:
-     * `TELEGRAM_BOT_TOKEN` $\rightarrow$ Your `@BotFather` token
-     * `TELEGRAM_CHAT_ID` $\rightarrow$ Your numeric Chat ID
-     * `GEMINI_API_KEY` *(Optional)* $\rightarrow$ Your free Google AI Studio API key (enables automatic Feasibility 1–10 scoring & senior-engineer claim comment drafting inside every Telegram alert).
-
-4. **Test It Immediately (1 Click):**
-   * Go to the **Actions** tab $\rightarrow$ **Bounty & Vulnerability Radar** $\rightarrow$ Click **Run workflow**.
-   * Within 15 seconds, your phone will buzz with the top 6 fresh, low-competition bounties!
+### Step 2: Connect It to Your Private Repo
+You can either **paste the Webhook URL into Antigravity chat** (and I will wire it into GitHub Secrets & fire a live test alert to your Discord immediately!), OR add it manually at:
+* `https://github.com/HamzaKhanBUIC/github-bounty-radar/settings/secrets/actions`
+  * **`DISCORD_WEBHOOK_URL`** $\rightarrow$ Paste your Discord Webhook URL
+  * **`GEMINI_API_KEY`** *(Optional)* $\rightarrow$ Your free Google AI Studio key (adds Feasibility 1–10 score + senior-engineer claim comment draft inside every Discord card).

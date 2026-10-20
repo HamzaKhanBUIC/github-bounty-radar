@@ -179,8 +179,40 @@ def send_telegram_alert(bot_token: str, chat_id: str, message: str) -> bool:
         return False
 
 
-def send_discord_alert(webhook_url: str, message: str) -> None:
-    payload = json.dumps({"content": message[:1950]}).encode("utf-8")
+def send_discord_alert(
+    webhook_url: str,
+    track_name: str,
+    reward: str,
+    repo_full: str,
+    title: str,
+    html_url: str,
+    codespace_url: str,
+    comments: int,
+    stack_str: str,
+    triage_notes: str,
+) -> bool:
+    """Sends a rich Discord Embed card with 1-click Issue + Codespace links and AI triage."""
+    color = 0x10B981 if reward.startswith("$") else 0x3B82F6
+    description = (
+        f"**Repository:** `{repo_full}`\n"
+        f"**Comments:** `{comments}` *(Low Competition)* | **Stack:** `{stack_str}`\n"
+        f"🔗 **[Open Issue on GitHub]({html_url})**  •  ☁️ **[Launch Free Codespace]({codespace_url})**"
+    )
+    if triage_notes:
+        description += f"\n\n🧠 **AI Triage & Senior Claim Draft:**\n```text\n{triage_notes[:900]}\n```"
+
+    embed = {
+        "title": f"{reward} — {title[:200]}",
+        "url": html_url,
+        "color": color,
+        "description": description,
+        "footer": {"text": f"{track_name} • Hamza Bounty Radar"},
+        "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+    }
+    payload = json.dumps({
+        "username": "Bounty & Sec Radar",
+        "embeds": [embed],
+    }).encode("utf-8")
     req = urllib.request.Request(
         webhook_url,
         data=payload,
@@ -188,9 +220,11 @@ def send_discord_alert(webhook_url: str, message: str) -> None:
         method="POST",
     )
     try:
-        urllib.request.urlopen(req, timeout=10)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status in (200, 204)
     except Exception as e:
         print(f"[WARN] Discord delivery failed: {e}")
+        return False
 
 
 def html_escape(text: str) -> str:
@@ -281,7 +315,18 @@ def main() -> None:
         if tg_token and tg_chat:
             send_telegram_alert(tg_token, tg_chat, msg_html)
         if discord_webhook:
-            send_discord_alert(discord_webhook, f"**{track_name} ({reward})**\nRepo: `{repo_full}`\nIssue: {title}\nLink: {html_url}")
+            send_discord_alert(
+                discord_webhook,
+                track_name=track_name,
+                reward=reward,
+                repo_full=repo_full,
+                title=title,
+                html_url=html_url,
+                codespace_url=codespace_url,
+                comments=comments,
+                stack_str=stack_str,
+                triage_notes=triage_notes,
+            )
 
     save_seen_issues(seen_ids)
 
