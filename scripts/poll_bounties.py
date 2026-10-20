@@ -95,14 +95,28 @@ def extract_reward_amount(issue: dict) -> str:
     return "Paid / Bounty"
 
 
-def score_issue_relevance(issue: dict) -> tuple[int, list[str]]:
-    """Scores an issue based on stack match and low competition."""
+def is_mostly_english(text: str) -> bool:
+    if not text:
+        return True
+    ascii_chars = sum(1 for c in text if ord(c) < 128)
+    return (ascii_chars / max(len(text), 1)) >= 0.85
+
+
+def score_issue_relevance(issue: dict, reward_str: str, track_name: str) -> tuple[int, list[str]]:
+    """Scores an issue based on verified USD reward, stack match, and low competition."""
     text = f"{issue.get('title', '')} {issue.get('body', '')} {issue.get('repository_url', '')}".lower()
     matched_keywords = sorted([kw for kw in PREFERRED_STACK if kw in text])
-    score = len(matched_keywords) * 10
+    score = len(matched_keywords) * 12
+
+    # Strongly prioritize verified dollar bounties ($50 - $5,000+)
+    if reward_str.startswith("$"):
+        score += 100
+    elif "Bounty" in track_name:
+        score += 40
+
     comments = issue.get("comments", 0)
     if comments == 0:
-        score += 30
+        score += 25
     elif comments <= 2:
         score += 15
     return score, matched_keywords[:5]
@@ -210,12 +224,13 @@ def main() -> None:
             issue_id = str(item.get("id"))
             if issue_id in seen_ids:
                 continue
-            # Skip crowded issues (> 5 comments)
-            if item.get("comments", 0) > 5:
+            # Skip crowded issues (> 5 comments) or non-English issues
+            if item.get("comments", 0) > 5 or not is_mostly_english(item.get("title", "")):
                 seen_ids.add(issue_id)
                 continue
 
-            score, matched_kw = score_issue_relevance(item)
+            reward = extract_reward_amount(item)
+            score, matched_kw = score_issue_relevance(item, reward, track_name)
             candidates.append((score, track_name, item, matched_kw))
             seen_ids.add(issue_id)
 
