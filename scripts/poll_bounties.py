@@ -237,9 +237,18 @@ def main() -> None:
         # Polite 2-second pause between GitHub Search API queries
         time.sleep(2)
 
-    # Sort highest relevance score first
+    # Sort highest relevance score first, capping at max 2 issues per repository for diversity
     candidates.sort(key=lambda x: x[0], reverse=True)
-    selected = candidates[:MAX_ALERTS_PER_RUN]
+    selected = []
+    repo_counts: dict[str, int] = {}
+    for item_tuple in candidates:
+        repo_name = item_tuple[2].get("repository_url", "")
+        if repo_counts.get(repo_name, 0) >= 2:
+            continue
+        repo_counts[repo_name] = repo_counts.get(repo_name, 0) + 1
+        selected.append(item_tuple)
+        if len(selected) >= MAX_ALERTS_PER_RUN:
+            break
 
     print(f"[+] Found {len(candidates)} unseen low-competition issues. Sending top {len(selected)} alerts.")
 
