@@ -1,0 +1,52 @@
+name: Bounty & Vulnerability Radar
+
+on:
+  schedule:
+    # Runs every 15 minutes on GitHub Cloud (uses ~1,200 Actions mins/mo out of your 3,000 free Student Pro mins)
+    - cron: '*/15 * * * *'
+  workflow_dispatch: # Allows manual 1-click test run from the GitHub Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  scan-bounties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Uses GitHub Actions Cache instead of git commits so your public contribution graph
+      # stays 100% authentic and clean with zero bot commit spam.
+      - name: Restore seen issues cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/seen_issues.json
+          key: bounty-radar-state-${{ github.run_id }}
+          restore-keys: |
+            bounty-radar-state-
+
+      - name: Run Bounty & Security Radar
+        env:
+          GH_PAT: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          mkdir -p .cache
+          python scripts/poll_bounties.py
+
+      - name: Save seen issues cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/seen_issues.json
+          key: bounty-radar-state-${{ github.run_id }}

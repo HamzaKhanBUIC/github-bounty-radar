@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""
+GitHub Bounty & Vulnerability First-Mover Radar
+-----------------------------------------------
+Zero-dependency Python 3.12 script designed for GitHub Actions & local CLI execution.
+Strictly Read-Only: Polls GitHub Search API politely (4 requests/run), filters out
+crowded issues, runs optional Gemini Flash senior-engineer triage, and sends
+instant alerts to Telegram (and/or Discord) with 1-click Codespaces links.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+CACHE_FILE = Path(".cache/seen_issues.json")
+MAX_ALERTS_PER_RUN = 6  # Prevents phone notification floods on first run
+
+# Preferred tech stack keywords to boost relevance score
+PREFERRED_STACK = {
+    "python", "typescript", "javascript", "fastapi", "nextjs", "react",
+    "cli", "agent", "mcp", "llm", "gemini", "openai", "security",
+    "docker", "bash", "automation", "scraper", "playwright", "semgrep",
+}
+
+
+def load_seen_issues() -> set[str]:
+    if CACHE_FILE.exists():
+        try:
+            data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+            return set(data.get("seen_ids", []))
+        except Exception:
+            return set()
+    return set()
+
+
+def save_seen_issues(seen_ids: set[str]) -> None:
+    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # Keep only the most recent 2,000 issue IDs so cache stays tiny (<40 KB)
+    trimmed = sorted(list(seen_ids))[-2000:]
+    CACHE_FILE.write_text(
+        json.dumps({"updated_at": datetime.datetime.now(datetime.UTC).isoformat(), "seen_ids": trimmed}, indent=2),
+        encoding="utf-8",
+    )
+
+
+def github_search_issues(query: str, token: str | None) -> list[dict]:
+    encoded_q = urllib.parse.quote(query)
+    url = f"https://api.github.com/search/issues?q={encoded_q}&sort=created&order=desc&per_page=15"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "HamzaKhanBUIC-BountyRadar/1.0",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            return payload.get("items", [])
+    except urllib.error.HTTPError as e:
+        print(f"[WARN] GitHub Search HTTP {e.code} for query: {query}")
+        return []
+    except Exception as e:
+        print(f"[WARN] GitHub Search error: {e}")
+        return []
+
+
+def extract_reward_amount(issue: dict) -> str:
+    """Extracts dollar bounty value from labels, title, or issue body."""
+    texts = [issue.get("title", "") or "", issue.get("body", "") or ""]
+    for lbl in issue.get("labels", []):
+        texts.append(lbl.get("name", ""))
+
+    combined = " ".join(texts)
+    matches = re.findall(r"\$\s?(\d{2,5}(?:,\d{3})?)", combined)
+    if matches:
+        # Return highest detected dollar figure
+        nums = [int(m.replace(",", "")) for m in matches if 15 <= int(m.replace(",", "")) <= 25000]
+        if nums:
+            return f"${max(nums):,}"
+    return "Paid / Bounty"
+
+
+def score_issue_relevance(issue: dict) -> tuple[int, list[str]]:
+    """Scores an issue based on stack match and low competition."""
+    text = f"{issue.get('title', '')} {issue.get('body', '')} {issue.get('repository_url', '')}".lower()
+    matched_keywords = sorted([kw for kw in PREFERRED_STACK if kw in text])
+    score = len(matched_keywords) * 10
+    comments = issue.get("comments", 0)
+    if comments == 0:
+        score += 30
+    elif comments <= 2:
+        score += 15
+    return score, matched_keywords[:5]
+
+
+def gemini_triage(issue: dict, api_key: str | None) -> str:
+    """Uses Gemini Flash to generate a fast root-cause triage & human claim comment."""
+    if not api_key:
+        return ""
+
+    title = issue.get("title", "")
+    body = (issue.get("body") or "")[:1800]
+    repo_url = issue.get("repository_url", "").replace("https://api.github.com/repos/", "")
+
+    prompt = (
+        f"You are a senior open-source & security engineer helping triage a newly opened GitHub bounty issue.\n"
+        f"Repo: {repo_url}\n"
+        f"Issue Title: {title}\n"
+        f"Issue Body:\n{body}\n\n"
+        f"Respond in 3 short bullet points (max 90 words total, zero AI fluff):\n"
+        f"1. Feasibility (1-10) & Stack: Can a Python/TS developer solve this fast?\n"
+        f"2. Likely Root Cause: What component/file pattern needs fixing?\n"
+        f"3. Claim Comment: Write a 1-sentence natural human developer comment to claim this issue (no 'Certainly', no robotic tone)."
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 220},
+    }).encode("utf-8")
+
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            candidates = data.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                if parts:
+                    return parts[0].get("text", "").strip()
+    except Exception as e:
+        print(f"[INFO] Gemini triage skipped: {e}")
+    return ""
+
+
+def send_telegram_alert(bot_token: str, chat_id: str, message: str) -> bool:
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    payload = json.dumps({
+        "chat_id": chat_id,
+        "text": message,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status == 200
+    except Exception as e:
+        print(f"[WARN] Telegram delivery failed: {e}")
+        return False
+
+
+def send_discord_alert(webhook_url: str, message: str) -> None:
+    payload = json.dumps({"content": message[:1950]}).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "HamzaKhanBUIC-BountyRadar/1.0"},
+        method="POST",
+    )
+    try:
+        urllib.request.urlopen(req, timeout=10)
+    except Exception as e:
+        print(f"[WARN] Discord delivery failed: {e}")
+
+
+def html_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def main() -> None:
+    gh_token = os.environ.get("GH_PAT") or os.environ.get("GITHUB_TOKEN")
+    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    tg_chat = os.environ.get("TELEGRAM_CHAT_ID")
+    gemini_key = os.environ.get("GEMINI_API_KEY")
+    discord_webhook = os.environ.get("DISCORD_WEBHOOK_URL")
+
+    # Look back 48 hours so first run catches active fresh bounties, then cache deduplicates
+    since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=48)).strftime("%Y-%m-%d")
+
+    queries = [
+        ("💎 Algora / Label Bounty", f'is:issue is:open label:"💎 Bounty",bounty,"💸 bounty" created:>={since_date}'),
+        ("💵 Cash Command Bounty", f'is:issue is:open ("/bounty $" OR "algora.io" OR "opire.dev") created:>={since_date}'),
+        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug,security comments:0..2 (mcp OR semgrep OR langchain OR fastapi OR playwright) created:>={since_date}'),
+    ]
+
+    seen_ids = load_seen_issues()
+    candidates: list[tuple[int, str, dict, list[str]]] = []
+
+    for track_name, q in queries:
+        print(f"[*] Polling track: {track_name}")
+        items = github_search_issues(q, gh_token)
+        for item in items:
+            issue_id = str(item.get("id"))
+            if issue_id in seen_ids:
+                continue
+            # Skip crowded issues (> 5 comments)
+            if item.get("comments", 0) > 5:
+                seen_ids.add(issue_id)
+                continue
+
+            score, matched_kw = score_issue_relevance(item)
+            candidates.append((score, track_name, item, matched_kw))
+            seen_ids.add(issue_id)
+
+        # Polite 2-second pause between GitHub Search API queries
+        time.sleep(2)
+
+    # Sort highest relevance score first
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    selected = candidates[:MAX_ALERTS_PER_RUN]
+
+    print(f"[+] Found {len(candidates)} unseen low-competition issues. Sending top {len(selected)} alerts.")
+
+    for score, track_name, item, matched_kw in selected:
+        repo_full = item.get("repository_url", "").replace("https://api.github.com/repos/", "")
+        html_url = item.get("html_url", "")
+        title = item.get("title", "Untitled")
+        comments = item.get("comments", 0)
+        reward = extract_reward_amount(item)
+        codespace_url = f"https://codespaces.new/{repo_full}"
+        stack_str = ", ".join(matched_kw) if matched_kw else "General"
+
+        triage_notes = gemini_triage(item, gemini_key)
+
+        msg_html = (
+            f"🎯 <b>{html_escape(track_name)}</b> | 💰 <b>{html_escape(reward)}</b>\n"
+            f"📦 <b>Repo:</b> <code>{html_escape(repo_full)}</code>\n"
+            f"📌 <b>Issue:</b> {html_escape(title)}\n"
+            f"💬 <b>Comments:</b> {comments} (Low Competition) | 🛠️ <b>Stack:</b> {html_escape(stack_str)}\n"
+            f"🔗 <a href=\"{html_url}\">Open Issue</a>  |  ☁️ <a href=\"{codespace_url}\">Launch in Free Codespace</a>"
+        )
+        if triage_notes:
+            msg_html += f"\n\n🧠 <b>AI Triage & Claim Draft:</b>\n<pre>{html_escape(triage_notes)}</pre>"
+
+        print("\n------------------------------------------------------------")
+        print(f"[{track_name}] {repo_full} - {title} ({reward}) -> {html_url}")
+        if triage_notes:
+            print(f"Triage:\n{triage_notes}")
+
+        if tg_token and tg_chat:
+            send_telegram_alert(tg_token, tg_chat, msg_html)
+        if discord_webhook:
+            send_discord_alert(discord_webhook, f"**{track_name} ({reward})**\nRepo: `{repo_full}`\nIssue: {title}\nLink: {html_url}")
+
+    save_seen_issues(seen_ids)
+
+
+if __name__ == "__main__":
+    main()
