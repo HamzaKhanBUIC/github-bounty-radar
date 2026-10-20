@@ -27,6 +27,13 @@ if hasattr(sys.stdout, "reconfigure"):
 CACHE_FILE = Path(".cache/seen_issues.json")
 MAX_ALERTS_PER_RUN = 6  # Prevents phone notification floods on first run
 
+# Preferred tech stack keywords to boost relevance score
+PREFERRED_STACK = {
+    "python", "typescript", "javascript", "fastapi", "nextjs", "react",
+    "cli", "agent", "mcp", "llm", "gemini", "openai", "security",
+    "docker", "bash", "automation", "scraper", "playwright", "semgrep",
+}
+
 # Excluded domains to save 100% of LLM tokens and keep Discord actionable
 EXCLUDED_STACK_KEYWORDS = {
     "solidity", "smart contract", "c++", "rust", "kernel", "swift",
