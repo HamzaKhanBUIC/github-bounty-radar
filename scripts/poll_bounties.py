@@ -14,11 +14,15 @@ import datetime
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 CACHE_FILE = Path(".cache/seen_issues.json")
 MAX_ALERTS_PER_RUN = 6  # Prevents phone notification floods on first run
@@ -186,13 +190,14 @@ def main() -> None:
     gemini_key = os.environ.get("GEMINI_API_KEY")
     discord_webhook = os.environ.get("DISCORD_WEBHOOK_URL")
 
-    # Look back 48 hours so first run catches active fresh bounties, then cache deduplicates
-    since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=48)).strftime("%Y-%m-%d")
+    # Look back 7 days on first run to catch active fresh bounties, then cache deduplicates
+    since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
 
     queries = [
-        ("💎 Algora / Label Bounty", f'is:issue is:open label:"💎 Bounty",bounty,"💸 bounty" created:>={since_date}'),
-        ("💵 Cash Command Bounty", f'is:issue is:open ("/bounty $" OR "algora.io" OR "opire.dev") created:>={since_date}'),
-        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug,security comments:0..2 (mcp OR semgrep OR langchain OR fastapi OR playwright) created:>={since_date}'),
+        ("💎 Algora Bounty", f'is:issue is:open label:"💎 Bounty" created:>={since_date}'),
+        ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty created:>={since_date}'),
+        ("💵 Cash Command Bounty (/bounty $)", f'is:issue is:open "/bounty $" created:>={since_date}'),
+        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug comments:0..2 (mcp OR semgrep OR langchain OR fastapi) created:>={since_date}'),
     ]
 
     seen_ids = load_seen_issues()
