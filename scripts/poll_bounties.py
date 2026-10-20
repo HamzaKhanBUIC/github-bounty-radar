@@ -27,12 +27,25 @@ if hasattr(sys.stdout, "reconfigure"):
 CACHE_FILE = Path(".cache/seen_issues.json")
 MAX_ALERTS_PER_RUN = 6  # Prevents phone notification floods on first run
 
-# Preferred tech stack keywords to boost relevance score
-PREFERRED_STACK = {
-    "python", "typescript", "javascript", "fastapi", "nextjs", "react",
-    "cli", "agent", "mcp", "llm", "gemini", "openai", "security",
-    "docker", "bash", "automation", "scraper", "playwright", "semgrep",
+# Excluded domains to save 100% of LLM tokens and keep Discord actionable
+EXCLUDED_STACK_KEYWORDS = {
+    "solidity", "smart contract", "c++", "rust", "kernel", "swift",
+    "ios", "android", "flutter", "dart", "kotlin", "embedded", "firmware",
 }
+
+def is_domain_relevant(issue: dict) -> bool:
+    """Checks if issue is in our active domain (Python/TS/JS/CLI/AI/Sec) to avoid token waste."""
+    text = f"{issue.get('title', '')} {issue.get('body', '')} {issue.get('repository_url', '')}".lower()
+    
+    # Check positive match
+    has_preferred = any(kw in text for kw in PREFERRED_STACK)
+    # Check hard exclusion
+    has_excluded = any(kw in text for kw in EXCLUDED_STACK_KEYWORDS)
+    
+    # If it has excluded languages and no preferred stack, reject
+    if has_excluded and not has_preferred:
+        return False
+    return has_preferred
 
 
 def load_seen_issues() -> set[str]:
@@ -122,43 +135,77 @@ def score_issue_relevance(issue: dict, reward_str: str, track_name: str) -> tupl
     return score, matched_keywords[:5]
 
 
-def gemini_triage(issue: dict, api_key: str | None) -> str:
-    """Uses Gemini Flash to generate a fast root-cause triage & human claim comment."""
-    if not api_key:
+def groq_triage(prompt: str, groq_key: str) -> str:
+    """Fast Groq LPU triage using openai/gpt-oss-120b or qwen/qwen3.8-27b."""
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    payload = json.dumps({
+        "model": "openai/gpt-oss-120b",
+        "messages": [
+            {"role": "system", "content": "You are a senior full-stack & security software engineer. Provide concise, expert triage for open-source GitHub bounty issues without AI fluff."},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.2,
+        "max_tokens": 200,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json", "User-Agent": "HamzaKhanBUIC-BountyRadar/1.0"},
+        method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"].strip()
+
+
+def ai_triage(issue: dict, groq_key: str | None, gemini_key: str | None) -> str:
+    """Triage using Groq LPU (lightning fast) with Gemini fallback, gated by domain match."""
+    if not (groq_key or gemini_key):
+        return ""
+        
+    # Domain Gate: Don't burn tokens on out-of-domain repos
+    if not is_domain_relevant(issue):
         return ""
 
     title = issue.get("title", "")
-    body = (issue.get("body") or "")[:1800]
+    body = (issue.get("body") or "")[:1200]
     repo_url = issue.get("repository_url", "").replace("https://api.github.com/repos/", "")
 
     prompt = (
-        f"You are a senior open-source & security engineer helping triage a newly opened GitHub bounty issue.\n"
-        f"Repo: {repo_url}\n"
-        f"Issue Title: {title}\n"
-        f"Issue Body:\n{body}\n\n"
-        f"Respond in 3 short bullet points (max 90 words total, zero AI fluff):\n"
-        f"1. Feasibility (1-10) & Stack: Can a Python/TS developer solve this fast?\n"
-        f"2. Likely Root Cause: What component/file pattern needs fixing?\n"
-        f"3. Claim Comment: Write a 1-sentence natural human developer comment to claim this issue (no 'Certainly', no robotic tone)."
+        f"Issue on {repo_url}: {title}\n"
+        f"Description: {body}\n\n"
+        f"Respond in 3 concise bullet points (max 75 words total, zero AI fluff):\n"
+        f"1. Feasibility (1-10) & Language: Can an intermediate Python/TS developer solve this fast?\n"
+        f"2. Core Bug / Target File: What specifically broke or needs changing?\n"
+        f"3. Human Claim Draft: A natural, 1-sentence human engineer comment to claim the issue (mentioning reproduction or test case, never sound like a bot)."
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 220},
-    }).encode("utf-8")
+    # 1. Try Groq First (Instant 500+ tokens/sec)
+    if groq_key:
+        try:
+            return groq_triage(prompt, groq_key)
+        except Exception as e:
+            print(f"[INFO] Groq triage failed, trying Gemini: {e}")
 
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            candidates = data.get("candidates", [])
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts", [])
-                if parts:
-                    return parts[0].get("text", "").strip()
-    except Exception as e:
-        print(f"[INFO] Gemini triage skipped: {e}")
+    # 2. Try Gemini Fallback
+    if gemini_key:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}"
+            payload = json.dumps({
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 200},
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                candidates = data.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts:
+                        return parts[0].get("text", "").strip()
+        except Exception as e:
+            print(f"[INFO] Gemini triage skipped: {e}")
+
     return ""
 
 
@@ -236,6 +283,7 @@ def main() -> None:
     tg_token = os.environ.get("TELEGRAM_BOT_TOKEN")
     tg_chat = os.environ.get("TELEGRAM_CHAT_ID")
     gemini_key = os.environ.get("GEMINI_API_KEY")
+    groq_key = os.environ.get("GROQ_API_KEY")
     discord_webhook = os.environ.get("DISCORD_WEBHOOK_URL")
 
     # Look back 7 days on first run to catch active fresh bounties, then cache deduplicates
@@ -295,7 +343,7 @@ def main() -> None:
         codespace_url = f"https://codespaces.new/{repo_full}"
         stack_str = ", ".join(matched_kw) if matched_kw else "General"
 
-        triage_notes = gemini_triage(item, gemini_key)
+        triage_notes = ai_triage(item, groq_key, gemini_key)
 
         msg_html = (
             f"🎯 <b>{html_escape(track_name)}</b> | 💰 <b>{html_escape(reward)}</b>\n"
