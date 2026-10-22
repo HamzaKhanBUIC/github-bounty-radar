@@ -65,6 +65,10 @@ def is_domain_relevant(issue: dict) -> bool:
     if is_spam_or_proposal(issue):
         return False
 
+    repo = issue.get("repository_url", "").lower()
+    if "expensify/app" in repo:
+        return True
+
     text = f"{issue.get('title', '')} {issue.get('body', '')} {issue.get('repository_url', '')}".lower()
     
     # Check positive match
