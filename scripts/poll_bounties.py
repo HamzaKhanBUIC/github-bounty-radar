@@ -37,11 +37,34 @@ PREFERRED_STACK = {
 # Excluded domains to save 100% of LLM tokens and keep Discord actionable
 EXCLUDED_STACK_KEYWORDS = {
     "solidity", "smart contract", "c++", "rust", "kernel", "swift",
-    "ios", "android", "flutter", "dart", "kotlin", "embedded", "firmware",
+    "ios", "flutter", "dart", "kotlin", "embedded", "firmware",
 }
+
+# Known spam, scrapers, and game-lore repos to eliminate false positives
+BLOCKED_REPOS = {
+    "bug-bounty", "bountyscout", "bounty-plaza", "crown-and-bounty",
+    "twilights-eve-wow", "securebananalabs"
+}
+
+def is_spam_or_proposal(issue: dict) -> bool:
+    """Filters out aggregators, game lore, and contributor invoices asking maintainers for money."""
+    title = issue.get("title", "").lower()
+    repo = issue.get("repository_url", "").lower()
+
+    if any(b in repo for b in BLOCKED_REPOS):
+        return True
+
+    # Block contributor invoice proposals (e.g. "[Bounty Proposal] ... ($50 proposed)")
+    if "bounty proposal" in title or "proposed)" in title or "proposed" in title:
+        return True
+
+    return False
 
 def is_domain_relevant(issue: dict) -> bool:
     """Checks if issue is in our active domain (Python/TS/JS/CLI/AI/Sec) to avoid token waste."""
+    if is_spam_or_proposal(issue):
+        return False
+
     text = f"{issue.get('title', '')} {issue.get('body', '')} {issue.get('repository_url', '')}".lower()
     
     # Check positive match
@@ -293,14 +316,15 @@ def main() -> None:
     groq_key = os.environ.get("GROQ_API_KEY")
     discord_webhook = os.environ.get("DISCORD_WEBHOOK_URL")
 
-    # Look back 7 days on first run to catch active fresh bounties, then cache deduplicates
+    # Freshness gates: repo must be active in last 30 days, issue created in last 7 days
+    pushed_since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=30)).strftime("%Y-%m-%d")
     since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
 
     queries = [
-        ("💎 Algora Bounty", f'is:issue is:open label:"💎 Bounty" created:>={since_date}'),
-        ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty created:>={since_date}'),
-        ("💵 Cash Command Bounty (/bounty $)", f'is:issue is:open "/bounty $" created:>={since_date}'),
-        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug comments:0..2 (mcp OR semgrep OR langchain OR fastapi) created:>={since_date}'),
+        ("💵 Expensify Cash Bounty ($175-$250)", 'repo:Expensify/App is:issue is:open label:"Help Wanted"'),
+        ("💎 Algora Escrow Bounty", f'is:issue is:open commenter:algora-pbc[bot] created:>={since_date} pushed:>={pushed_since}'),
+        ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty created:>={since_date} pushed:>={pushed_since}'),
+        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug comments:0..2 (mcp OR semgrep OR langchain OR fastapi) created:>={since_date} pushed:>={pushed_since}'),
     ]
 
     seen_ids = load_seen_issues()
@@ -313,13 +337,22 @@ def main() -> None:
             issue_id = str(item.get("id"))
             if issue_id in seen_ids:
                 continue
-            # Skip crowded issues (> 5 comments) or non-English issues
-            if item.get("comments", 0) > 5 or not is_mostly_english(item.get("title", "")):
+            
+            # Strict spam & proposal filter
+            if is_spam_or_proposal(item):
+                seen_ids.add(issue_id)
+                continue
+
+            # Skip crowded issues (> 10 comments) or non-English issues
+            max_allowed_comments = 15 if "Expensify" in track_name else 5
+            if item.get("comments", 0) > max_allowed_comments or not is_mostly_english(item.get("title", "")):
                 seen_ids.add(issue_id)
                 continue
 
             reward = extract_reward_amount(item)
             score, matched_kw = score_issue_relevance(item, reward, track_name)
+            if "Expensify" in track_name:
+                score += 120
             candidates.append((score, track_name, item, matched_kw))
             seen_ids.add(issue_id)
 
