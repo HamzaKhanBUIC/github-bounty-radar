@@ -126,8 +126,18 @@ def github_search_issues(query: str, token: str | None) -> list[dict]:
         return []
 
 
-def extract_reward_amount(issue: dict) -> str:
-    """Extracts dollar bounty value from labels, title, or issue body."""
+def extract_reward_amount(issue: dict, track_name: str = "") -> str:
+    """Extracts verified dollar bounty value from labels, title, or issue body."""
+    repo = issue.get("repository_url", "").lower()
+    
+    # Dedicated track for Expensify
+    if "expensify/app" in repo:
+        title = issue.get("title", "")
+        m = re.search(r"\[\$(\d+)\]", title)
+        if m:
+            return f"${m.group(1)}"
+        return "$175-$250"
+
     texts = [issue.get("title", "") or "", issue.get("body", "") or ""]
     for lbl in issue.get("labels", []):
         texts.append(lbl.get("name", ""))
@@ -139,7 +149,9 @@ def extract_reward_amount(issue: dict) -> str:
         nums = [int(m.replace(",", "")) for m in matches if 15 <= int(m.replace(",", "")) <= 25000]
         if nums:
             return f"${max(nums):,}"
-    return "Paid / Bounty"
+            
+    # Do NOT label non-monetary issues as paid to prevent misleading alerts
+    return "🛡️ Rep / Unfunded"
 
 
 def is_mostly_english(text: str) -> bool:
@@ -353,7 +365,7 @@ def main() -> None:
                 seen_ids.add(issue_id)
                 continue
 
-            reward = extract_reward_amount(item)
+            reward = extract_reward_amount(item, track_name)
             score, matched_kw = score_issue_relevance(item, reward, track_name)
             if "Expensify" in track_name:
                 score += 120
@@ -383,7 +395,7 @@ def main() -> None:
         html_url = item.get("html_url", "")
         title = item.get("title", "Untitled")
         comments = item.get("comments", 0)
-        reward = extract_reward_amount(item)
+        reward = extract_reward_amount(item, track_name)
         codespace_url = f"https://codespaces.new/{repo_full}"
         stack_str = ", ".join(matched_kw) if matched_kw else "General"
 
