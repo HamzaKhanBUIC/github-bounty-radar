@@ -325,7 +325,7 @@ def main() -> None:
     since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
 
     queries = [
-        ("💵 Expensify Cash Bounty ($175-$250)", 'repo:Expensify/App is:issue is:open label:"Help Wanted"'),
+        ("💵 Expensify Cash Bounty ($175-$250)", f'repo:Expensify/App is:issue is:open label:External created:>={since_date}'),
         ("💎 Algora Escrow Bounty", f'is:issue is:open commenter:algora-pbc[bot] created:>={since_date} pushed:>={pushed_since}'),
         ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty created:>={since_date} pushed:>={pushed_since}'),
         ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug comments:0..2 (mcp OR semgrep OR langchain OR fastapi) created:>={since_date} pushed:>={pushed_since}'),
