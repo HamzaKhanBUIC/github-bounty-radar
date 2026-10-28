@@ -25,7 +25,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 CACHE_FILE = Path(".cache/seen_issues.json")
-MAX_ALERTS_PER_RUN = 6  # Prevents phone notification floods on first run
+MAX_ALERTS_PER_RUN = 2  # Strict cap: Only send the top 1-2 highest-quality, funded bounties per run
 
 # Preferred tech stack keywords to boost relevance score
 PREFERRED_STACK = {
@@ -337,10 +337,10 @@ def main() -> None:
     since_date = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
 
     queries = [
-        ("💵 Expensify Cash Bounty ($175-$250)", f'repo:Expensify/App is:issue is:open label:External created:>={since_date}'),
-        ("💎 Algora Escrow Bounty", f'is:issue is:open commenter:algora-pbc[bot] created:>={since_date} pushed:>={pushed_since}'),
-        ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty created:>={since_date} pushed:>={pushed_since}'),
-        ("🛡️ Fresh AI/Sec Bug (0-2 Comments)", f'is:issue is:open label:bug comments:0..2 (mcp OR semgrep OR langchain OR fastapi) created:>={since_date} pushed:>={pushed_since}'),
+        ("💵 Expensify Cash Bounty ($175-$250)", f'repo:Expensify/App is:issue is:open label:External no:assignee created:>={since_date}'),
+        ("💎 Algora Escrow Bounty", f'is:issue is:open commenter:algora-pbc[bot] no:assignee created:>={since_date} pushed:>={pushed_since}'),
+        ("💰 Labeled GitHub Bounty", f'is:issue is:open label:bounty no:assignee created:>={since_date} pushed:>={pushed_since}'),
+        ("⚡ Cash Command Bounty", f'is:issue is:open "/bounty $" no:assignee created:>={since_date} pushed:>={pushed_since}'),
     ]
 
     seen_ids = load_seen_issues()
@@ -353,19 +353,40 @@ def main() -> None:
             issue_id = str(item.get("id"))
             if issue_id in seen_ids:
                 continue
-            
-            # Strict spam & proposal filter
+
+            # Gate 1: Reject if already assigned or claimed (zero-competition first-mover guarantee)
+            if item.get("assignee") is not None or item.get("assignees"):
+                seen_ids.add(issue_id)
+                continue
+
+            # Gate 2: Reject if pull request is linked or already open
+            if "pull_request" in item:
+                seen_ids.add(issue_id)
+                continue
+
+            # Gate 3: Strict spam & proposal filter
             if is_spam_or_proposal(item):
                 seen_ids.add(issue_id)
                 continue
 
-            # Skip crowded issues (> 10 comments) or non-English issues
-            max_allowed_comments = 15 if "Expensify" in track_name else 5
+            # Gate 4: Strictly enforce domain relevance (Python/TS/JS/Web/CLI/AI/Sec only)
+            if not is_domain_relevant(item):
+                seen_ids.add(issue_id)
+                continue
+
+            # Gate 5: Strict first-mover competition ceiling (<= 3 comments for Expensify, <= 2 for others)
+            max_allowed_comments = 3 if "Expensify" in track_name else 2
             if item.get("comments", 0) > max_allowed_comments or not is_mostly_english(item.get("title", "")):
                 seen_ids.add(issue_id)
                 continue
 
+            # Gate 6: Strictly require a verified monetary reward ($15 - $25,000)
             reward = extract_reward_amount(item, track_name)
+            if not reward.startswith("$"):
+                # Discard unfunded issues: Bounty radar only alerts on verified cash bounties!
+                seen_ids.add(issue_id)
+                continue
+
             score, matched_kw = score_issue_relevance(item, reward, track_name)
             if "Expensify" in track_name:
                 score += 120

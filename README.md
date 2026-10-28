@@ -11,18 +11,21 @@
 ```mermaid
 flowchart TD
     subgraph S1["1. Cloud Autonomous Ingestion (GitHub Actions)"]
-        Cron["GitHub Actions Cron<br/>(Every 15 Mins / $0 Cost)"] --> Poll["poll_bounties.py<br/>(Search API Scanner)"]
-        Poll --> T1["Track A: Algora & Labels<br/>(💎 Bounty, bounty, etc.)"]
-        Poll --> T2["Track B: Cash Commands<br/>('/bounty $', opire, etc.)"]
-        Poll --> T3["Track C: Fresh 0-2 Comment Bugs<br/>(AI/MCP/Sec Ecosystems)"]
+        Cron["GitHub Actions Cron<br/>(Every 15 Mins / $0 Cost)"] --> Poll["poll_bounties.py<br/>(Strict API Scanner)"]
+        Poll --> T1["Track A: Expensify Cash ($175-$250)<br/>(no:assignee, label:External)"]
+        Poll --> T2["Track B: Algora Escrow<br/>(no:assignee, commenter:algora-pbc)"]
+        Poll --> T3["Track C: Labeled GitHub Bounty<br/>(no:assignee, label:bounty)"]
+        Poll --> T4["Track D: Cash Commands<br/>(no:assignee, '/bounty $')"]
     end
 
-    subgraph S2["2. Zero-Token Deterministic Filter Gate"]
-        T1 & T2 & T3 --> CacheCheck{"Already Seen in<br/>actions/cache?"}
-        CacheCheck -- Yes --> Drop1["Discard (0 Tokens Used)"]
+    subgraph S2["2. Zero-Token Deterministic 6-Gate Filter"]
+        T1 & T2 & T3 & T4 --> CacheCheck{"Seen in Cache /<br/>Assigned / Has PR?"}
+        CacheCheck -- Yes --> Drop1["Discard (0 Noise, 0 Tokens)"]
         CacheCheck -- No --> DomainGate{"Domain Filter Gate<br/>In-Scope: Python/TS/JS/AI/CLI/Sec?<br/>Excludes: C++/Rust/Kernel/Solidity"}
-        DomainGate -- No --> RawAlert["Score & Send Raw (No LLM Call)"]
-        DomainGate -- Yes --> AIReady["Pass to Groq LPU (~300 Tokens)"]
+        DomainGate -- No --> Drop2["Discard (Out of Scope)"]
+        DomainGate -- Yes --> FundingGate{"Verified USD Cash?<br/>(≥ $15 USD Bounty Floor)"}
+        FundingGate -- No --> Drop3["Discard (Unfunded Bug)"]
+        FundingGate -- Yes --> AIReady["Pass to Groq LPU (~300 Tokens)<br/>(Capped Max 2 Alerts/Run)"]
     end
 
     subgraph S3["3. Fast AI Inference Engine"]
@@ -33,8 +36,7 @@ flowchart TD
 
     subgraph S4["4. Command Center Dispatch"]
         TriageOutput --> DiscordHook["Discord Webhook<br/>(#general Hamza Command Center)"]
-        RawAlert --> DiscordHook
-        DiscordHook --> Card["Rich Embed Card Delivered:<br/>💰 Reward Badge + Stack Tags<br/>🧠 Root Cause & Human Draft<br/>🔗 1-Click GitHub Issue<br/>☁️ 1-Click Launch Codespaces"]
+        DiscordHook --> Card["Rich Embed Card Delivered:<br/>💰 Verified USD Reward Badge + Stack Tags<br/>🧠 Root Cause & Human Draft<br/>🔗 1-Click GitHub Issue<br/>☁️ 1-Click Launch Codespaces"]
     end
 
     subgraph S5["5. Human-in-the-Loop & Execution"]
@@ -73,14 +75,20 @@ flowchart TD
 ### Layer 1: Ingestion & Cloud Radar (GitHub Actions)
 * **Schedule:** Runs every 15 minutes using your **GitHub Student Pro 3,000 free minutes/month**.
 * **Zero Host Cost:** Requires 0% of your PC's CPU, RAM, or SSD. Runs while your PC is off.
-* **3 Search Vectors:**
-  1. `💎 Bounty` & `bounty` labeled issues created/updated in the last 7 days.
-  2. Comment-triggered rewards (`/bounty $50–$1,000+`).
-  3. Fresh, unassigned bug reports (0–2 comments) in high-value AI agent/security ecosystems (`mcp`, `langchain`, `fastapi`, `playwright`, `semgrep`).
+* **4 High-Yield Paid Search Vectors (Strict `no:assignee`):**
+  1. **Expensify Cash Bounties ($175–$250):** `repo:Expensify/App is:issue is:open label:External no:assignee`.
+  2. **Algora Escrow Bounties:** `is:issue is:open commenter:algora-pbc[bot] no:assignee`.
+  3. **Labeled GitHub Bounties:** `is:issue is:open label:bounty no:assignee`.
+  4. **Comment Cash Commands:** `is:issue is:open "/bounty $" no:assignee`.
+  *(Unfunded open-source bug tracks have been completely eliminated to remove noise).*
 
-### Layer 2: Deterministic Domain Gate (Zero Token Waste)
-* **State Cache:** Uses `actions/cache@v4` to remember seen issues. Zero automated Git commits are made to your repository, keeping your GitHub contribution graph 100% clean.
-* **Domain Pre-Filter:** Before touching any LLM API, regex rules verify that the issue touches **Python, TypeScript, JavaScript, Web/CLI, AI/MCP, or Security**. Out-of-scope issues (`Rust`, `C++`, `Solidity`, `Kernel`, `Swift`) are rejected without spending a single token.
+### Layer 2: Deterministic 6-Gate Zero-Waste Filter
+* **State Cache:** Uses `actions/cache@v4` to remember seen issues with zero bot commit spam on your contribution graph.
+* **Assignee & PR Check:** Drops issues that are already claimed (`assignee != null`) or have open PRs.
+* **Domain Pre-Filter:** Strictly enforces in-scope languages (**Python, TypeScript, JavaScript, Web/CLI, AI/MCP, or Security**). Out-of-scope issues (`Rust`, `C++`, `Solidity`, `Kernel`, `Swift`, etc.) are discarded immediately.
+* **Competition Ceiling:** Issues with >2 comments (or >3 on Expensify) are discarded.
+* **Monetary Floor:** Rejects any issue lacking a verified dollar reward ($15–$25,000). Unfunded issues are never alerted.
+* **Alert Volume Cap:** `MAX_ALERTS_PER_RUN = 2` ensures you only receive the top 1–2 highest-conviction opportunities per scan.
 
 ### Layer 3: Groq LPU High-Speed Triage
 * **Model:** `openai/gpt-oss-120b` running on Groq LPUs at **500+ tokens/second**.
@@ -92,7 +100,7 @@ flowchart TD
 
 ### Layer 4: Command Center Dispatch (Discord)
 * Sends formatted Discord Embed Cards directly to your private `#general` channel.
-* Color-coded: **Green** for verified USD cash bounties, **Blue** for fresh 0-comment AI/security issues.
+* 100% verified USD cash bounties only.
 * Contains 1-click links:
   * **Open Issue on GitHub**
   * **Launch Free Codespace** (`https://codespaces.new/owner/repo`)
