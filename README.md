@@ -1,6 +1,6 @@
 # 🎯 GitHub Bounty & Vulnerability First-Mover Radar
 
-> **Visibility:** 100% Private (`--private`) on `HamzaKhanBUIC/github-bounty-radar`  
+> **Repository:** Public open-source template on `HamzaKhanBUIC/github-bounty-radar` (configure webhook and API keys via GitHub Actions secrets)  
 > **Profile Hygiene:** `actions/cache@v4` state persistence (**0 automated commits**, **0 fake contribution squares**)  
 > **Anti-Ban Architecture:** Read-Only polite search (4 queries / 15 mins with 2s spacing) + Human-in-the-Loop dispatch
 
